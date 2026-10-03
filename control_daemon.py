@@ -38,7 +38,8 @@ LOG_MAX = 1_000_000  # обрезать лог, если разросся
 def log(msg):
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{stamp}] {msg}"
-    print(line)
+    if sys.stdout.isatty():     # в скрытом режиме консоль уходит в crash.log — не дублируем
+        print(line)
     try:
         if LOG.exists() and LOG.stat().st_size > LOG_MAX:
             LOG.write_text("", encoding="utf-8")
@@ -71,6 +72,35 @@ if not token or token.startswith("СЮДА"):
 
 os.environ["TELEGRAM_TOKEN"] = token
 os.environ["TELEGRAM_CHAT_ID"] = chat_id
+
+
+class _QuietStdout:
+    """Фильтр консоли для control.py (сам control.py не трогаем — он же
+    работает в GitHub Actions, где эти строки полезны).
+    * «Обновлений: 0, config изменён: False» печаталось каждые ~12 сек и дало
+      65 тыс. одинаковых строк в crash.log — выкидываем.
+    * Тексты ошибок requests содержат URL с токеном бота — маскируем."""
+
+    def __init__(self, real):
+        self.real, self.buf = real, ""
+
+    def write(self, text):
+        self.buf += text
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            if line.startswith("Обновлений: 0,"):
+                continue
+            self.real.write(line.replace(token, "***") + "\n")
+        return len(text)
+
+    def flush(self):
+        self.real.flush()
+
+    def isatty(self):
+        return self.real.isatty()
+
+
+sys.stdout = _QuietStdout(sys.stdout)
 
 import control  # noqa: E402  — импорт строго после установки переменных окружения
 
